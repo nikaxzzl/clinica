@@ -438,43 +438,46 @@ def book():
             flash('❌ Время окончания приёма должно быть позже начала (Б2).')
             return redirect(url_for('index'))
 
-        pol_owner = None
-        if pol_num:
-            cur.execute("SELECT id_patient FROM patient WHERE policy_number = %s", (pol_num,))
-            pol_owner = cur.fetchone()
-
+        # Ищем одну и ту же карточку пациента по всем переданным идентификаторам.
+        # Полис также помогает найти существующую карточку, если телефон не указан.
+        phone_digits = re.sub(r'\D', '', phone) if phone else None
         cur.execute("""
-            SELECT id_patient FROM patient
-            WHERE (%s IS NOT NULL AND phone = %s)
-               OR (%s IS NOT NULL AND LOWER(email) = %s)
+            SELECT DISTINCT id_patient
+            FROM patient
+            WHERE (%s IS NOT NULL AND
+                   regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s)
+               OR (%s IS NOT NULL AND LOWER(COALESCE(email, '')) = %s)
+               OR (%s IS NOT NULL AND policy_number = %s)
             ORDER BY id_patient
-        """, (phone, phone, email, email))
+        """, (
+            phone_digits, phone_digits,
+            email, email,
+            pol_num, pol_num
+        ))
         matched_patients = cur.fetchall()
+
         if len(matched_patients) > 1:
-            flash('❌ Телефон и E-mail принадлежат разным карточкам пациентов. Обратитесь к администратору.')
+            flash('❌ Указанные телефон, E-mail или полис относятся к разным карточкам пациентов. Обратитесь к администратору.')
             return redirect(url_for('index'))
+
         pat = matched_patients[0] if matched_patients else None
 
         if pat:
             pat_id = pat['id_patient']
             cur.execute("""
                 UPDATE patient
-                SET full_name = %s, birth_date = %s,
-                    phone = COALESCE(%s, phone), email = COALESCE(%s, email)
+                SET full_name = %s,
+                    birth_date = %s,
+                    phone = COALESCE(%s, phone),
+                    email = COALESCE(%s, email),
+                    policy_number = COALESCE(%s, policy_number),
+                    policy_type = CASE
+                        WHEN %s IS NOT NULL THEN %s
+                        ELSE policy_type
+                    END
                 WHERE id_patient = %s
-            """, (name, bdate, phone, email, pat_id))
-            if pol_owner and pol_owner['id_patient'] != pat_id:
-                flash('❌ Указанный номер полиса уже зарегистрирован за другим пациентом (Б4).')
-                return redirect(url_for('index'))
-            if pol_num:
-                cur.execute(
-                    "UPDATE patient SET policy_number = %s, policy_type = %s WHERE id_patient = %s",
-                    (pol_num, pol_type, pat_id)
-                )
+            """, (name, bdate, phone, email, pol_num, pol_num, pol_type, pat_id))
         else:
-            if pol_owner:
-                flash('❌ Указанный номер полиса уже зарегистрирован в базе (Б4).')
-                return redirect(url_for('index'))
             cur.execute("""
                 INSERT INTO patient (full_name, birth_date, phone, email,
                                      policy_number, policy_type, registration_date)
@@ -561,8 +564,13 @@ def book():
 
     except psycopg2.IntegrityError as e:
         conn.rollback()
-        app.logger.exception('Integrity error while booking')
-        flash('❌ Не удалось сохранить запись: проверьте уникальность контактных данных и полиса.')
+        app.logger.exception(
+            'Booking integrity error: %s; constraint=%s; detail=%s',
+            e,
+            getattr(getattr(e, 'diag', None), 'constraint_name', None),
+            getattr(getattr(e, 'diag', None), 'message_detail', None)
+    )
+        flash('❌ Не удалось сохранить запись. Подробности ошибки доступны в Terminal.')
     except psycopg2.Error as e:
         conn.rollback()
         app.logger.exception('Database error while booking')
