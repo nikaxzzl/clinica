@@ -6,7 +6,7 @@ from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, time
 
 app = Flask(__name__)
-app.secret_key = os.getenv('FLASK_SECRET') or 'change-this-secret-before-deployment'
+app.secret_key = os.getenv('FLASK_SECRET') or os.urandom(32)
 
 DB_CONFIG = {
     "dbname":   os.getenv('DB_NAME', 'Vector_of_Health'),
@@ -133,6 +133,11 @@ def ensure_indexes():
 
 def log_and_notify(cur, action, table, rec_id, details,
                    id_patient=None, app_id=None, sms_text=None):
+    """Write audit and queue notification using the existing DB column names.
+
+    app_id is retained in the function signature for compatibility with callers;
+    the current notification table does not contain an appointment column.
+    """
     ip = request.remote_addr or '127.0.0.1'
     cur.execute("SAVEPOINT audit_sp")
     try:
@@ -141,16 +146,26 @@ def log_and_notify(cur, action, table, rec_id, details,
             "VALUES (%s, %s, %s, NOW(), %s)",
             (action, table, rec_id, f"[IP: {ip}] {details}")
         )
-        if id_patient and sms_text:
-            cur.execute(
-                "INSERT INTO notification (id_patient, id_appointment, type, text, status, sent_at) "
-                "VALUES (%s, %s, 'SMS', %s, 'Ожидает', NOW())",
-                (id_patient, app_id, sms_text)
-            )
         cur.execute("RELEASE SAVEPOINT audit_sp")
     except Exception as e:
         cur.execute("ROLLBACK TO SAVEPOINT audit_sp")
-        print("log_and_notify warning:", e)
+        cur.execute("RELEASE SAVEPOINT audit_sp")
+        print("audit_log warning:", e)
+
+    if id_patient and sms_text:
+        cur.execute("SAVEPOINT notification_sp")
+        try:
+            cur.execute(
+                "INSERT INTO notification "
+                "(id_patient, notification_type, message, created_at, sent_at, status) "
+                "VALUES (%s, 'SMS', %s, NOW(), NULL, 'Ожидает')",
+                (id_patient, sms_text)
+            )
+            cur.execute("RELEASE SAVEPOINT notification_sp")
+        except Exception as e:
+            cur.execute("ROLLBACK TO SAVEPOINT notification_sp")
+            cur.execute("RELEASE SAVEPOINT notification_sp")
+            print("notification warning:", e)
 
 
 # ============================================================
@@ -354,12 +369,16 @@ def book():
         if not phone and not email:
             flash('❌ Укажите номер телефона или E-mail для связи.')
             return redirect(url_for('index'))
-        if pay_type not in ('Платно', 'По полису ОМС', 'По полису ДМС'):
+        if pay_type not in ('Платно', 'ОМС', 'ДМС'):
             flash('❌ Выберите корректный тип оплаты.')
             return redirect(url_for('index'))
-        if pay_type in ('По полису ОМС', 'По полису ДМС') and not pol_num:
+        if pay_type in ('ОМС', 'ДМС') and not pol_num:
             flash('❌ Для записи по ОМС или ДМС необходимо указать номер полиса.')
             return redirect(url_for('index'))
+        if pay_type in ('ОМС', 'ДМС'):
+            pol_type = pay_type
+        else:
+            pol_type = None
         if pol_num and (len(pol_num) != 16 or not pol_num.isdigit()):
             flash('❌ Номер полиса должен состоять из 16 цифр.')
             return redirect(url_for('index'))
@@ -734,7 +753,7 @@ def admin():
         logs = cur.fetchall()
 
         cur.execute("""
-            SELECT n.id_notification, n.type, n.text, n.status,
+            SELECT n.id_notification, n.notification_type AS type, n.message AS text, n.status,
                    p.full_name AS patient_name
             FROM notification n
             JOIN patient p ON n.id_patient = p.id_patient
@@ -935,7 +954,7 @@ def reschedule(app_id):
     try:
         now = db_now(cur)
         new_slot_id = request.form.get('new_slot_id')
-        is_admin_action = request.form.get('is_admin') == '1'
+        # No client-submitted form field is accepted as proof of administrator rights.
 
         cur.execute("""
             SELECT a.id_slot AS old_slot_id, a.id_patient, a.id_doctor, a.status,
@@ -964,11 +983,10 @@ def reschedule(app_id):
             flash('❌ Перенос возможен только в открытый слот этого же врача.')
             return redirect(url_for('admin'))
 
-        if not is_admin_action:
-            if datetime.combine(app_row['slot_date'], app_row['start_time']) - now \
-               < timedelta(hours=DOCTOR_RESCHEDULE_HOURS):
-                flash(f'❌ Перенос менее чем за {DOCTOR_RESCHEDULE_HOURS} ч. требует подтверждения администратора.')
-                return redirect(url_for('admin'))
+        if datetime.combine(app_row['slot_date'], app_row['start_time']) - now \
+           < timedelta(hours=DOCTOR_RESCHEDULE_HOURS):
+            flash(f'❌ Перенос менее чем за {DOCTOR_RESCHEDULE_HOURS} ч. недоступен в учебной версии.')
+            return redirect(url_for('admin'))
 
         cur.execute("UPDATE slot SET status = 'Свободен' WHERE id_slot = %s", (app_row['old_slot_id'],))
         cur.execute("UPDATE slot SET status = 'Занят'    WHERE id_slot = %s", (new_slot_id,))

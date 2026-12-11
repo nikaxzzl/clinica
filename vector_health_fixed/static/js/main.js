@@ -63,10 +63,10 @@ function togglePolicyField() {
     const polType = document.getElementById('selectPolicyType');
     const polInput = document.getElementById('inputPolicyNumber');
     if (!polType || !polInput) return;
-    if (pay === 'По полису ОМС') {
+    if (pay === 'ОМС') {
         polType.value = 'ОМС';
         polInput.required = true;
-    } else if (pay === 'По полису ДМС') {
+    } else if (pay === 'ДМС') {
         polType.value = 'ДМС';
         polInput.required = true;
     } else {

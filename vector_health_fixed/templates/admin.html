@@ -75,7 +75,6 @@
 
                     {% if app.status == 'Запланирован' %}
                     <form action="/reschedule/{{ app.id_appointment }}" method="POST" class="reschedule-form">
-                        <input type="hidden" name="is_admin" value="1">
                         <span class="reschedule-label">Перенести на слот:</span>
                         <select name="new_slot_id" class="admin-select" required>
                             <option value="">-- Выберите свободный слот --</option>
