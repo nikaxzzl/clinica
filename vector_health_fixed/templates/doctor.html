@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Кабинет врача — Vector of Health</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="page-wrapper">
+        {% with messages = get_flashed_messages() %}
+          {% if messages %}
+            {% for message in messages %}
+              <div class="flash-msg">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <section class="hero-block">
+            <header class="header">
+                <div class="logo">VECTOR OF HEALTH · ВРАЧ</div>
+                <div class="role-switcher">
+                    <a href="/" class="role-btn">Пациент</a>
+                    <a href="/admin" class="role-btn">Админ</a>
+                    <a href="/doctor" class="role-btn active">Врач</a>
+                </div>
+            </header>
+
+            <div class="hero-content" style="margin-bottom: 24px;">
+                <h1>Кабинет <span class="accent-italic">врача</span></h1>
+                <p>Выберите профиль специалиста из базы данных</p>
+            </div>
+
+            <form method="GET" action="/doctor" class="history-search" style="justify-content:center; margin-bottom:18px;">
+                <input type="hidden" name="doc_id" value="{{ selected_id }}">
+                <label style="color:white;">Дата расписания:</label>
+                <input type="date" name="date" value="{{ selected_date }}" required>
+                <button type="submit" class="slot-btn">Показать день</button>
+            </form>
+
+            <div class="slots" style="justify-content: center;">
+                {% for doc in doctors %}
+                <a href="/doctor?doc_id={{ doc.id_doctor }}" class="role-btn {% if doc.id_doctor == selected_id %}active{% endif %}" style="padding: 10px 16px; font-size: 13px;">
+                    {{ doc.full_name }} ({{ doc.specialty }})
+                </a>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="dark-services-block">
+            <div class="section-header">
+                <h2>Расписание <span class="accent-italic">приёмов</span></h2>
+                <p>Расписание на {{ selected_date }} · Карточка пациента, история визитов и оформление заключения</p>
+            </div>
+
+            <div class="appointments-list">
+                {% for app in appointments %}
+                <div class="appointment-item" style="flex-direction: column; align-items: stretch; gap: 12px;">
+                    <div class="doctor-app-top">
+                        <div>
+                            <strong>{{ app.start_time }} ({{ app.slot_date }}) — Пациент: {{ app.patient_name }}</strong>
+                            <span class="status-badge" style="margin-left: 8px;">{{ app.status }}</span><br>
+                            <small>
+                                Дата рождения: {{ app.birth_date or '—' }} · Тел: {{ app.phone or '—' }}
+                                {% if app.policy_number %} · Полис: {{ app.policy_number }}{% endif %}
+                            </small><br>
+                            <small>
+                                Услуга: {{ app.service_name or 'Консультация' }} · Завершённых визитов: <strong>{{ app.past_visits or 0 }}</strong>
+                            </small>
+                        </div>
+                    </div>
+
+                    {% if app.doctor_diagnosis %}
+                    <div class="doctor-note">📋 Диагноз: {{ app.doctor_diagnosis }}{% if app.doctor_recommendations %}<br>Рекомендации: {{ app.doctor_recommendations }}{% endif %}</div>
+                    {% endif %}
+
+                    {% if app.status not in ['Завершён', 'Завершен', 'Отмена', 'Отменена', 'Не пришел'] %}
+                    <form action="/doctor/complete/{{ app.id_appointment }}" method="POST" class="complete-form">
+                        <input type="text" name="diagnosis" placeholder="Диагноз или статус «Здоров» *" required class="complete-input">
+                        <textarea name="recommendations" placeholder="Рекомендации пациенту" class="complete-input" rows="2"></textarea>
+                        <button type="submit" class="slot-btn">Сохранить медкарту и завершить приём</button>
+                    </form>
+                    {% endif %}
+
+                    {% if app.status not in ['Завершён', 'Завершен', 'Отмена', 'Отменена', 'Не пришел'] %}
+                    <form action="/reschedule/{{ app.id_appointment }}" method="POST" class="complete-form">
+                        <select name="new_slot_id" required class="admin-select">
+                            <option value="">Перенести на свободный слот этого врача</option>
+                            {% for free_slot in doctor_slots if free_slot.status == 'Свободен' %}
+                            <option value="{{ free_slot.id_slot }}">{{ free_slot.slot_date }} · {{ free_slot.start_time }}–{{ free_slot.end_time }}</option>
+                            {% endfor %}
+                        </select>
+                        <input type="hidden" name="is_admin" value="0">
+                        <button type="submit" class="btn-small btn-pink">Перенести приём</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% else %}
+                <p class="empty-msg">У этого специалиста пока нет записей.</p>
+                {% endfor %}
+            </div>
+        </section>
+
+        <!-- Блокировка слотов врачом -->
+        <section class="dark-services-block" style="margin-top: 20px;">
+            <div class="section-header">
+                <h2>Мои <span class="accent-italic">слоты</span></h2>
+                <p>Врач может блокировать свои свободные часы (совещание, операция)</p>
+            </div>
+            <div class="appointments-list">
+                {% for s in doctor_slots %}
+                <div class="appointment-item">
+                    <div>
+                        <strong>{{ s.slot_date }} ({{ s.start_time }}–{{ s.end_time }})</strong>
+                        — <span class="status-badge">{{ s.status }}</span>
+                    </div>
+                    {% if s.status == 'Свободен' %}
+                    <form action="/doctor/block_slot/{{ s.id_slot }}" method="POST" class="block-form">
+                        <input type="hidden" name="doc_id" value="{{ selected_id }}">
+                        <input type="text" name="reason" placeholder="Причина" required class="block-reason">
+                        <button type="submit" class="btn-small btn-yellow">Заблокировать</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% else %}
+                <p class="empty-msg">Слотов нет</p>
+                {% endfor %}
+            </div>
+        </section>
+    </div>
+</body>
+</html>

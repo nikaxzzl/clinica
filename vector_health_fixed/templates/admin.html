@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Администратор — Vector of Health</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="page-wrapper">
+        {% with messages = get_flashed_messages() %}
+          {% if messages %}
+            {% for message in messages %}
+              <div class="flash-msg">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <section class="hero-block">
+            <header class="header">
+                <div class="logo">VECTOR OF HEALTH · АДМИН</div>
+                <div class="role-switcher">
+                    <a href="/" class="role-btn">Пациент</a>
+                    <a href="/admin" class="role-btn active">Админ</a>
+                    <a href="/doctor" class="role-btn">Врач</a>
+                </div>
+            </header>
+
+            <div class="hero-content" style="margin-bottom: 16px;">
+                <h1>Панель <span class="accent-italic">администратора</span></h1>
+                <p>Управление записями пациентов, расписанием слотов и врачами в PostgreSQL</p>
+            </div>
+
+            <div class="admin-grid">
+                {% for st in stats %}
+                <div class="admin-card stat-card">
+                    <div class="stat-label">{{ st.specialty }}</div>
+                    <div class="stat-value">{{ st.total_count }} приёмов</div>
+                    <small>Запланировано: {{ st.planned_count }} · Завершено: {{ st.completed_count }}<br>Отменено: {{ st.cancelled_count }} · Неявки: {{ st.no_show_count }}</small>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+
+        <!-- Журнал записей -->
+        <section class="dark-services-block">
+            <div class="section-header">
+                <h2>Журнал <span class="accent-italic">записей</span></h2>
+                <p>Отметка неявки, отмена и перенос визитов на свободные слоты</p>
+            </div>
+
+            <div class="appointments-list">
+                {% for app in appointments %}
+                <div class="appointment-item" style="flex-direction: column; align-items: stretch; gap: 10px;">
+                    <div class="admin-app-top">
+                        <div>
+                            <strong>{{ app.patient_name }}</strong> ({{ app.phone or 'без тел.' }}) — <span class="status-badge">{{ app.status }}</span><br>
+                            <small>Врач: {{ app.doctor_name }} ({{ app.specialty }}) · {{ app.slot_date }} в {{ app.start_time }} · {{ app.payment_type }} {% if app.policy_number %}· Полис: {{ app.policy_number }}{% endif %}</small>
+                        </div>
+
+                        {% if app.status == 'Запланирован' %}
+                        <div class="admin-actions">
+                            <form action="/admin/noshow/{{ app.id_appointment }}" method="POST">
+                                <button type="submit" class="btn-small btn-yellow">Не пришел</button>
+                            </form>
+                            <form action="/admin/cancel_force/{{ app.id_appointment }}" method="POST">
+                                <button type="submit" class="cancel-btn">Отмена</button>
+                            </form>
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    {% if app.status == 'Запланирован' %}
+                    <form action="/reschedule/{{ app.id_appointment }}" method="POST" class="reschedule-form">
+                        <input type="hidden" name="is_admin" value="1">
+                        <span class="reschedule-label">Перенести на слот:</span>
+                        <select name="new_slot_id" class="admin-select" required>
+                            <option value="">-- Выберите свободный слот --</option>
+                            {% for s in slots %}
+                                {% if s.status == 'Свободен' %}
+                                <option value="{{ s.id_slot }}">{{ s.doctor_name }} · {{ s.slot_date }} ({{ s.start_time }}–{{ s.end_time }})</option>
+                                {% endif %}
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn-small btn-pink">Перенести</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% else %}
+                <p class="empty-msg">Записей в базе пока нет</p>
+                {% endfor %}
+            </div>
+        </section>
+
+        <!-- Добавление врача и слота -->
+        <section class="doctors-block">
+            <div class="admin-grid">
+                <div class="admin-card admin-form-card">
+                    <h3>Добавить врача</h3>
+                    <p class="admin-hint">Врач и его слоты на завтра сразу сохранятся в БД</p>
+                    <form action="/admin/add_doctor" method="POST" class="admin-form">
+                        <input type="text" name="full_name" class="admin-input" placeholder="ФИО врача *" required>
+                        <input type="text" name="specialty" class="admin-input" placeholder="Специальность (напр. Терапевт) *" required>
+                        <div class="input-row">
+                            <input type="text" name="cabinet" class="admin-input" placeholder="Кабинет (101)" value="101">
+                            <input type="number" step="0.1" min="1" max="5" name="rating" class="admin-input" placeholder="Рейтинг" value="5.0">
+                        </div>
+                        <button type="submit" class="btn-pink-full">Добавить в базу</button>
+                    </form>
+                </div>
+
+                <div class="admin-card admin-form-card">
+                    <h3>Добавить слот в расписание</h3>
+                    <p class="admin-hint">Часы работы: 08:00 – 22:00 (30, 45 или 60 мин)</p>
+                    <form action="/admin/add_slot" method="POST" class="admin-form">
+                        <select name="id_doctor" class="admin-select" required>
+                            {% for doc in doctors %}
+                            <option value="{{ doc.id_doctor }}">{{ doc.full_name }} ({{ doc.specialty }})</option>
+                            {% endfor %}
+                        </select>
+                        <div class="input-row">
+                            <input type="date" name="slot_date" class="admin-input" required>
+                            <input type="time" name="start_time" class="admin-input" min="08:00" max="21:30" required>
+                        </div>
+                        <select name="duration" class="admin-select">
+                            <option value="30">Длительность: 30 минут</option>
+                            <option value="45">Длительность: 45 минут</option>
+                            <option value="60">Длительность: 60 минут</option>
+                        </select>
+                        <button type="submit" class="btn-pink-full">Создать слот</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Управление слотами -->
+            <div style="margin-top: 28px;">
+                <h3 class="admin-slots-title">Актуальные слоты расписания</h3>
+                <div class="appointments-list">
+                    {% for s in slots %}
+                    <div class="appointment-item slot-admin-item">
+                        <div>
+                            <strong>{{ s.doctor_name }}</strong> · {{ s.slot_date }} ({{ s.start_time }} – {{ s.end_time }}, каб. {{ s.cabinet }})
+                            — <span class="status-badge">{{ s.status }}</span>
+                        </div>
+                        {% if s.status == 'Свободен' %}
+                        <div class="admin-actions">
+                            <form action="/admin/block_slot/{{ s.id_slot }}" method="POST">
+                                <button type="submit" class="btn-small btn-yellow">Заблокировать</button>
+                            </form>
+                            <form action="/admin/delete_slot/{{ s.id_slot }}" method="POST">
+                                <button type="submit" class="cancel-btn">Удалить</button>
+                            </form>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+
+        <!-- Уведомления и журнал аудита -->
+        <section class="dark-services-block">
+            <div class="admin-grid">
+                <div>
+                    <h3 class="admin-slots-title light">Очередь <span class="accent-italic">уведомлений</span></h3>
+                    <div class="appointments-list">
+                        {% for n in notifications %}
+                        <div class="appointment-item">
+                            <div>
+                                <strong>{{ n.patient_name }}</strong> [{{ n.type }}] — <span class="status-badge">{{ n.status }}</span><br>
+                                <small>{{ n.text }}</small>
+                            </div>
+                            {% if n.status == 'Ожидает' %}
+                            <form action="/admin/send_notif/{{ n.id_notification }}" method="POST">
+                                <button type="submit" class="btn-small btn-pink">Отправить</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% else %}
+                        <p class="empty-msg">Уведомлений нет</p>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="admin-slots-title light">Журнал <span class="accent-italic">аудита (152-ФЗ)</span></h3>
+                    <div class="appointments-list">
+                        {% for l in logs %}
+                        <div class="appointment-item">
+                            <div>
+                                <strong>[{{ l.audit }}]</strong> {{ l.table_name }} #{{ l.record_id }}<br>
+                                <small>{{ l.details }}</small>
+                            </div>
+                        </div>
+                        {% else %}
+                        <p class="empty-msg">Записей аудита нет</p>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+</body>
+</html>
