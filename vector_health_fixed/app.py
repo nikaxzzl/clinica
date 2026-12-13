@@ -1,12 +1,40 @@
 import os
 import re
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, render_template, request, redirect, url_for, flash, session
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, time
+from functools import wraps
 
 app = Flask(__name__)
 app.secret_key = os.getenv('FLASK_SECRET') or os.urandom(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
+
+# Учебные демонстрационные учётные записи. Пароли можно переопределить
+# переменными окружения DEMO_ADMIN_PASSWORD / DEMO_DOCTOR_PASSWORD / DEMO_PATIENT_PASSWORD.
+DEMO_PASSWORDS = {
+    'admin': os.getenv('DEMO_ADMIN_PASSWORD', 'admin123'),
+    'doctor': os.getenv('DEMO_DOCTOR_PASSWORD', 'doctor123'),
+    'patient': os.getenv('DEMO_PATIENT_PASSWORD', 'patient123'),
+}
+
+def role_required(*roles):
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if not session.get('role'):
+                return redirect(url_for('login', next=request.path))
+            if session.get('role') not in roles:
+                flash('⛔ У вашей демонстрационной роли нет доступа к этой странице.')
+                return redirect(url_for('home_for_role'))
+            return view(*args, **kwargs)
+        return wrapped
+    return decorator
+
+@app.context_processor
+def inject_demo_user():
+    return {'demo_role': session.get('role')}
+
 
 DB_CONFIG = {
     "dbname":   os.getenv('DB_NAME', 'Vector_of_Health'),
@@ -168,6 +196,60 @@ def log_and_notify(cur, action, table, rec_id, details,
             print("notification warning:", e)
 
 
+# ---------------- Демонстрационный вход по ролям ----------------
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        role = request.form.get('role', '')
+        password = request.form.get('password', '')
+        doctor_id = request.form.get('doctor_id', type=int)
+        if role not in DEMO_PASSWORDS or password != DEMO_PASSWORDS[role]:
+            flash('❌ Неверная роль или пароль.')
+            return redirect(url_for('login'))
+        if role == 'doctor':
+            conn = get_db()
+            cur = conn.cursor()
+            try:
+                cur.execute('SELECT id_doctor FROM doctor WHERE id_doctor = %s', (doctor_id,))
+                if not cur.fetchone():
+                    flash('❌ Выберите существующего врача.')
+                    return redirect(url_for('login'))
+            finally:
+                cur.close()
+                conn.close()
+        session.clear()
+        session['role'] = role
+        if role == 'doctor':
+            session['doctor_id'] = doctor_id
+        return redirect(url_for('home_for_role'))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute('SELECT id_doctor, full_name, specialty FROM doctor ORDER BY full_name')
+        doctors = cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+    return render_template('login.html', doctors=doctors)
+
+@app.route('/logout', methods=['POST', 'GET'])
+def logout():
+    session.clear()
+    flash('Вы вышли из демонстрационного аккаунта.')
+    return redirect(url_for('login'))
+
+@app.route('/home')
+def home_for_role():
+    role = session.get('role')
+    if role == 'admin':
+        return redirect(url_for('admin'))
+    if role == 'doctor':
+        return redirect(url_for('doctor'))
+    if role == 'patient':
+        return redirect(url_for('index'))
+    return redirect(url_for('login'))
+
 # ============================================================
 #  ЗАДАЧА 1: Свободные слоты врача на день
 # ============================================================
@@ -231,6 +313,7 @@ def api_stats_specialties():
 #  ЗАДАЧА 3: История приёмов пациента
 # ============================================================
 @app.route('/api/patient/history')
+@role_required('patient')
 def api_patient_history():
     phone = request.args.get('phone', '').strip()
     if not phone:
@@ -266,6 +349,7 @@ def api_patient_history():
 
 # ---------------------------------------------------------------- Главная
 @app.route('/')
+@role_required('patient')
 def index():
     conn = get_db()
     cur = conn.cursor()
@@ -339,6 +423,7 @@ def index():
 
 # ---------------------------------------------------------------- Бронирование
 @app.route('/book', methods=['POST'])
+@role_required('patient')
 def book():
     conn = get_db()
     cur = conn.cursor()
@@ -402,6 +487,10 @@ def book():
                       f"а врач — «{d_info['specialty']}».")
                 return redirect(url_for('index'))
             dur = r['duration_min'] if r['duration_min'] in ALLOWED_DURATIONS else 30
+
+        if not slot_id:
+            flash('❌ Запись возможна только на заранее созданный свободный слот из расписания.')
+            return redirect(url_for('index'))
 
         if slot_id:
             cur.execute("""
@@ -530,15 +619,7 @@ def book():
             VALUES (%s, 'Согласие на обработку ПДн (152-ФЗ) v1.0', NOW(), 'Действует')
         """, (pat_id,))
 
-        if not slot_id:
-            cur.execute("""
-                INSERT INTO slot (id_doctor, slot_date, start_time, end_time, status, cabinet)
-                VALUES (%s, %s, %s, %s, 'Занят', %s)
-                RETURNING id_slot
-            """, (doc_id, t_date, t_start, t_end, cab))
-            slot_id = cur.fetchone()['id_slot']
-        else:
-            cur.execute("UPDATE slot SET status = 'Занят' WHERE id_slot = %s", (slot_id,))
+        cur.execute("UPDATE slot SET status = 'Занят' WHERE id_slot = %s", (slot_id,))
 
         if not srv_id:
             cur.execute("SELECT id_service FROM service WHERE specialty = %s LIMIT 1",
@@ -606,6 +687,7 @@ def book():
 
 # ---------------------------------------------------------------- Отмена (с проверкой владельца)
 @app.route('/cancel/<int:app_id>', methods=['POST'])
+@role_required('patient')
 def cancel(app_id):
     conn = get_db()
     cur = conn.cursor()
@@ -666,6 +748,7 @@ def cancel(app_id):
 
 
 @app.route('/admin/cancel_force/<int:app_id>', methods=['POST'])
+@role_required('admin')
 def cancel_force(app_id):
     conn = get_db()
     cur = conn.cursor()
@@ -702,6 +785,7 @@ def cancel_force(app_id):
 
 # ---------------------------------------------------------------- Админ
 @app.route('/admin')
+@role_required('admin')
 def admin():
     conn = get_db()
     cur = conn.cursor()
@@ -772,6 +856,7 @@ def admin():
 
 
 @app.route('/admin/add_doctor', methods=['POST'])
+@role_required('admin')
 def add_doctor():
     conn = get_db()
     cur = conn.cursor()
@@ -814,6 +899,7 @@ def add_doctor():
 
 
 @app.route('/admin/noshow/<int:app_id>', methods=['POST'])
+@role_required('admin')
 def noshow(app_id):
     conn = get_db()
     cur = conn.cursor()
@@ -847,6 +933,7 @@ def noshow(app_id):
 
 
 @app.route('/admin/add_slot', methods=['POST'])
+@role_required('admin')
 def add_slot():
     conn = get_db()
     cur = conn.cursor()
@@ -903,7 +990,7 @@ def add_slot():
 
 
 @app.route('/admin/block_slot/<int:slot_id>', methods=['POST'])
-@app.route('/doctor/block_slot/<int:slot_id>', methods=['POST'])
+@role_required('admin')
 def block_slot(slot_id):
     conn = get_db()
     cur = conn.cursor()
@@ -922,13 +1009,11 @@ def block_slot(slot_id):
     finally:
         cur.close()
         conn.close()
-    if request.path.startswith('/doctor/'):
-        doc_id = request.form.get('doc_id')
-        return redirect(url_for('doctor', doc_id=doc_id))
     return redirect(url_for('admin'))
 
 
 @app.route('/admin/delete_slot/<int:slot_id>', methods=['POST'])
+@role_required('admin')
 def delete_slot(slot_id):
     conn = get_db()
     cur = conn.cursor()
@@ -952,6 +1037,7 @@ def delete_slot(slot_id):
 
 # ---------------------------------------------------------------- Перенос
 @app.route('/reschedule/<int:app_id>', methods=['POST'])
+@role_required('admin', 'doctor')
 def reschedule(app_id):
     conn = get_db()
     cur = conn.cursor()
@@ -971,10 +1057,13 @@ def reschedule(app_id):
         app_row = cur.fetchone()
         if not app_row:
             flash('❌ Запись не найдена.')
-            return redirect(url_for('admin'))
+            return redirect(url_for('doctor') if session.get('role') == 'doctor' else url_for('admin'))
+        if session.get('role') == 'doctor' and app_row['id_doctor'] != session.get('doctor_id'):
+            flash('⛔ Нельзя переносить запись другого врача.')
+            return redirect(url_for('doctor'))
         if app_row['status'] in ('Отмена', 'Завершён', 'Завершен', 'Не пришел'):
             flash('❌ Эту запись нельзя перенести.')
-            return redirect(url_for('admin'))
+            return redirect(url_for('doctor') if session.get('role') == 'doctor' else url_for('admin'))
 
         cur.execute("""
             SELECT id_doctor, slot_date, start_time, status
@@ -985,12 +1074,12 @@ def reschedule(app_id):
         if (not new_slot or new_slot['status'] != 'Свободен'
                 or new_slot['id_doctor'] != app_row['id_doctor']):
             flash('❌ Перенос возможен только в открытый слот этого же врача.')
-            return redirect(url_for('admin'))
+            return redirect(url_for('doctor') if session.get('role') == 'doctor' else url_for('admin'))
 
         if datetime.combine(app_row['slot_date'], app_row['start_time']) - now \
            < timedelta(hours=DOCTOR_RESCHEDULE_HOURS):
             flash(f'❌ Перенос менее чем за {DOCTOR_RESCHEDULE_HOURS} ч. недоступен в учебной версии.')
-            return redirect(url_for('admin'))
+            return redirect(url_for('doctor') if session.get('role') == 'doctor' else url_for('admin'))
 
         cur.execute("UPDATE slot SET status = 'Свободен' WHERE id_slot = %s", (app_row['old_slot_id'],))
         cur.execute("UPDATE slot SET status = 'Занят'    WHERE id_slot = %s", (new_slot_id,))
@@ -1010,11 +1099,14 @@ def reschedule(app_id):
     finally:
         cur.close()
         conn.close()
+    if session.get('role') == 'doctor':
+        return redirect(url_for('doctor', date=request.form.get('date') or None))
     return redirect(url_for('admin'))
 
 
 # ---------------------------------------------------------------- Уведомления
 @app.route('/admin/send_notif/<int:notif_id>', methods=['POST'])
+@role_required('admin')
 def send_notif(notif_id):
     conn = get_db()
     cur = conn.cursor()
@@ -1037,13 +1129,17 @@ def send_notif(notif_id):
 
 # ---------------------------------------------------------------- Врач
 @app.route('/doctor')
+@role_required('doctor')
 def doctor():
     conn = get_db()
     cur = conn.cursor()
     try:
         cur.execute("SELECT * FROM doctor ORDER BY id_doctor")
         doctors = cur.fetchall()
-        sel_id = request.args.get('doc_id', type=int) or (doctors[0]['id_doctor'] if doctors else None)
+        sel_id = session.get('doctor_id')
+        if not sel_id:
+            flash('❌ Для демонстрационного аккаунта врача не выбран профиль.')
+            return redirect(url_for('logout'))
         selected_date = request.args.get('date') or db_now(cur).date().isoformat()
         try:
             datetime.strptime(selected_date, '%Y-%m-%d')
@@ -1088,6 +1184,7 @@ def doctor():
 
 
 @app.route('/doctor/complete/<int:app_id>', methods=['POST'])
+@role_required('doctor')
 def complete(app_id):
     conn = get_db()
     cur = conn.cursor()
@@ -1097,16 +1194,18 @@ def complete(app_id):
         recommendations = request.form.get('recommendations', '').strip()
         if not diagnosis:
             flash('❌ Укажите диагноз или статус «Здоров» перед завершением приёма.')
-            return redirect(url_for('doctor'))
+            return redirect(url_for('doctor', date=request.form.get('date') or None))
 
         cur.execute("""
-            SELECT a.status, s.slot_date, s.start_time, s.end_time
+            SELECT a.status, a.id_doctor, s.slot_date, s.start_time, s.end_time
             FROM appointment a JOIN slot s ON a.id_slot = s.id_slot
             WHERE a.id_appointment = %s
         """, (app_id,))
         r = cur.fetchone()
         if not r:
             flash('❌ Запись не найдена.')
+        elif r['id_doctor'] != session.get('doctor_id'):
+            flash('⛔ Эта запись не относится к вашему профилю врача.')
         elif datetime.combine(r['slot_date'], r['start_time']) > now:
             flash('❌ Нельзя завершить приём до его начала.')
         elif r['status'] in ('Отмена', 'Отменена', 'Отменён', 'Отменен', 'Завершён', 'Завершен', 'Завершена', 'Не пришел'):
@@ -1128,16 +1227,18 @@ def complete(app_id):
     finally:
         cur.close()
         conn.close()
-    return redirect(url_for('doctor'))
+    return redirect(url_for('doctor', date=request.form.get('date') or None))
 
 
 # ---------------------------------------------------------------- Врач: блокировка слота
 @app.route('/doctor/block_slot/<int:slot_id>', methods=['POST'])
+@role_required('doctor')
 def doctor_block_slot(slot_id):
     conn = get_db()
     cur = conn.cursor()
     try:
-        doc_id = request.form.get('doc_id', type=int)
+        doc_id = session.get('doctor_id')
+        selected_date = request.form.get('date')
         reason = request.form.get('reason', 'Личное время')
         cur.execute("SELECT status, id_doctor FROM slot WHERE id_slot = %s FOR UPDATE", (slot_id,))
         s = cur.fetchone()

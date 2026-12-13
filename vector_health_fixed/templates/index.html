@@ -28,11 +28,7 @@
                     <a href="#doctors">Врачи</a>
                     <a href="#booking">История приёмов</a>
                 </nav>
-                <div class="role-switcher">
-                    <a href="/" class="role-btn active">Пациент</a>
-                    <a href="/admin" class="role-btn">Админ</a>
-                    <a href="/doctor" class="role-btn">Врач</a>
-                </div>
+                <div class="role-switcher"><a href="/logout" class="role-btn">Выйти</a></div>
             </header>
 
             <div class="hero-content">
@@ -40,7 +36,7 @@
                 <p>Часы работы клиники: ежедневно с 08:00 до 22:00.<br>Онлайн-запись к специалистам по ОМС, ДМС и на платной основе.</p>
             </div>
 
-            <button type="button" onclick="openCustomBooking()" class="btn-pink-full">Записаться на приём</button>
+            <p class="hero-note">Выберите один из заранее созданных свободных слотов в карточке специалиста.</p>
         </section>
 
         <section id="promos" class="promos-grid">
@@ -104,9 +100,7 @@
                             {{ s.slot_date }} · {{ s.time_str }}
                         </button>
                         {% endfor %}
-                        <button type="button" class="slot-btn" onclick="openCustomBooking({{ doc.id_doctor }})">
-                            Выбрать дату и время
-                        </button>
+
                     </div>
                 </div>
                 {% endfor %}
@@ -176,7 +170,7 @@
                     {% endfor %}
                 </select>
 
-                <div id="customDateTimeBlock" class="custom-datetime">
+                <div id="customDateTimeBlock" class="custom-datetime" style="display:none">
                     <label>Дата и время приёма (08:00 – 22:00):</label>
                     <div class="datetime-row">
                         <input type="date" name="booking_date" id="inputDate">

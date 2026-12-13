@@ -22,32 +22,23 @@
         <section class="hero-block">
             <header class="header">
                 <div class="logo">VECTOR OF HEALTH · ВРАЧ</div>
-                <div class="role-switcher">
-                    <a href="/" class="role-btn">Пациент</a>
-                    <a href="/admin" class="role-btn">Админ</a>
-                    <a href="/doctor" class="role-btn active">Врач</a>
-                </div>
+                <div class="role-switcher"><a href="/logout" class="role-btn">Выйти</a></div>
             </header>
 
             <div class="hero-content" style="margin-bottom: 24px;">
                 <h1>Кабинет <span class="accent-italic">врача</span></h1>
-                <p>Выберите профиль специалиста из базы данных</p>
+                <p>Демонстрационный профиль врача: {{ doctors|selectattr("id_doctor", "equalto", selected_id)|map(attribute="full_name")|first }}</p>
             </div>
 
             <form method="GET" action="/doctor" class="history-search" style="justify-content:center; margin-bottom:18px;">
                 <input type="hidden" name="doc_id" value="{{ selected_id }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
                 <label style="color:white;">Дата расписания:</label>
                 <input type="date" name="date" value="{{ selected_date }}" required>
                 <button type="submit" class="slot-btn">Показать день</button>
             </form>
 
-            <div class="slots" style="justify-content: center;">
-                {% for doc in doctors %}
-                <a href="/doctor?doc_id={{ doc.id_doctor }}" class="role-btn {% if doc.id_doctor == selected_id %}active{% endif %}" style="padding: 10px 16px; font-size: 13px;">
-                    {{ doc.full_name }} ({{ doc.specialty }})
-                </a>
-                {% endfor %}
-            </div>
         </section>
 
         <section class="dark-services-block">
@@ -79,6 +70,8 @@
 
                     {% if app.status not in ['Завершён', 'Завершен', 'Отмена', 'Отменена', 'Не пришел'] %}
                     <form action="/doctor/complete/{{ app.id_appointment }}" method="POST" class="complete-form">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
                         <input type="text" name="diagnosis" placeholder="Диагноз или статус «Здоров» *" required class="complete-input">
                         <textarea name="recommendations" placeholder="Рекомендации пациенту" class="complete-input" rows="2"></textarea>
                         <button type="submit" class="slot-btn">Сохранить медкарту и завершить приём</button>
@@ -87,6 +80,8 @@
 
                     {% if app.status not in ['Завершён', 'Завершен', 'Отмена', 'Отменена', 'Не пришел'] %}
                     <form action="/reschedule/{{ app.id_appointment }}" method="POST" class="complete-form">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
                         <select name="new_slot_id" required class="admin-select">
                             <option value="">Перенести на свободный слот этого врача</option>
                             {% for free_slot in doctor_slots if free_slot.status == 'Свободен' %}
@@ -119,6 +114,8 @@
                     {% if s.status == 'Свободен' %}
                     <form action="/doctor/block_slot/{{ s.id_slot }}" method="POST" class="block-form">
                         <input type="hidden" name="doc_id" value="{{ selected_id }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
+                        <input type="hidden" name="date" value="{{ selected_date }}">
                         <input type="text" name="reason" placeholder="Причина" required class="block-reason">
                         <button type="submit" class="btn-small btn-yellow">Заблокировать</button>
                     </form>
