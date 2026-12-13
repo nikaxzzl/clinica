@@ -1,9 +1,58 @@
 <!DOCTYPE html>
-<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Вход — Vector of Health</title><link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"></head>
-<body><div class="page-wrapper"><section class="hero-block" style="max-width:760px;margin:8vh auto;padding:36px;border-radius:22px"><div class="logo">VECTOR OF HEALTH</div><div class="hero-content"><h1>Демонстрационный <span class="accent-italic">вход</span></h1><p>Выберите роль для просмотра учебного проекта.</p></div>
-{% with messages = get_flashed_messages() %}{% if messages %}{% for message in messages %}<div class="flash-msg">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
-<form method="POST" action="/login" class="admin-form"><label>Роль</label><select name="role" id="demoRole" class="admin-select" required><option value="patient">Пациент</option><option value="doctor">Врач</option><option value="admin">Администратор</option></select>
-<div id="doctorChoice"><label>Профиль врача</label><select name="doctor_id" class="admin-select">{% for d in doctors %}<option value="{{ d.id_doctor }}">{{ d.full_name }} — {{ d.specialty }}</option>{% endfor %}</select></div>
-<label>Демонстрационный пароль</label><input type="password" name="password" class="admin-input" required autocomplete="current-password"><button class="btn-pink-full" type="submit">Войти</button></form>
-<p class="admin-hint" style="margin-top:18px">Учебные пароли по умолчанию: пациент — <b>patient123</b>, врач — <b>doctor123</b>, администратор — <b>admin123</b>.</p></section></div>
-<script>const role=document.getElementById('demoRole'), choice=document.getElementById('doctorChoice');function sync(){choice.style.display=role.value==='doctor'?'block':'none';}role.addEventListener('change',sync);sync();</script></body></html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Демонстрационный вход — Vector of Health</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="page-wrapper">
+    <section class="hero-block" style="max-width:760px;margin:8vh auto;padding:36px;border-radius:22px">
+      <div class="logo">VECTOR OF HEALTH</div>
+      <div class="hero-content">
+        <h1>Демонстрационный <span class="accent-italic">вход</span></h1>
+        <p>Выберите роль для просмотра учебного проекта.</p>
+      </div>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}{% for message in messages %}<div class="flash-msg">{{ message }}</div>{% endfor %}{% endif %}
+      {% endwith %}
+      <form method="POST" action="{{ url_for('login') }}" class="admin-form">
+        <label for="demoRole">Роль</label>
+        <select name="role" id="demoRole" class="admin-select" required>
+          <option value="patient">Пациент</option>
+          <option value="doctor">Врач</option>
+          <option value="admin">Администратор</option>
+        </select>
+        <div id="doctorChoice" style="display:none">
+          <label for="doctorId">Профиль врача</label>
+          <select name="doctor_id" id="doctorId" class="admin-select">
+            {% for d in doctors %}<option value="{{ d.id_doctor }}">{{ d.full_name }} — {{ d.specialty }}</option>{% endfor %}
+          </select>
+        </div>
+        <div id="passwordChoice">
+          <label for="demoPassword">Демонстрационный пароль</label>
+          <input type="password" name="password" id="demoPassword" class="admin-input" autocomplete="current-password">
+        </div>
+        <button class="btn-pink-full" type="submit">Войти</button>
+      </form>
+      <p class="admin-hint" style="margin-top:18px">Пациент входит без пароля. Учебные пароли: врач — <b>doctor123</b>, администратор — <b>admin123</b>.</p>
+    </section>
+  </div>
+  <script>
+    const roleSelect = document.getElementById('demoRole');
+    const doctorChoice = document.getElementById('doctorChoice');
+    const passwordChoice = document.getElementById('passwordChoice');
+    const passwordInput = document.getElementById('demoPassword');
+    function syncLoginFields() {
+      const isDoctor = roleSelect.value === 'doctor';
+      const needsPassword = roleSelect.value !== 'patient';
+      doctorChoice.style.display = isDoctor ? 'block' : 'none';
+      passwordChoice.style.display = needsPassword ? 'block' : 'none';
+      passwordInput.required = needsPassword;
+    }
+    roleSelect.addEventListener('change', syncLoginFields);
+    syncLoginFields();
+  </script>
+</body>
+</html>

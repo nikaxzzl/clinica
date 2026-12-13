@@ -5,18 +5,21 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, time
 from functools import wraps
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.getenv('FLASK_SECRET') or os.urandom(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
 
-# Учебные демонстрационные учётные записи. Пароли можно переопределить
-# переменными окружения DEMO_ADMIN_PASSWORD / DEMO_DOCTOR_PASSWORD / DEMO_PATIENT_PASSWORD.
+# Учебные демонстрационные учётные записи. Пациент входит без пароля;
+# пароли врача и администратора можно переопределить через переменные окружения.
 DEMO_PASSWORDS = {
     'admin': os.getenv('DEMO_ADMIN_PASSWORD', 'admin123'),
     'doctor': os.getenv('DEMO_DOCTOR_PASSWORD', 'doctor123'),
-    'patient': os.getenv('DEMO_PATIENT_PASSWORD', 'patient123'),
 }
+DEMO_ROLES = ('patient', 'doctor', 'admin')
 
 def role_required(*roles):
     def decorator(view):
@@ -50,6 +53,7 @@ CANCEL_HOURS_BEFORE = 2
 DOCTOR_RESCHEDULE_HOURS = 24
 ALLOWED_DURATIONS = (30, 45, 60)
 REMINDER_HOURS_BEFORE = 2
+CONSENT_VERSION = os.getenv('CONSENT_VERSION', 'v1.0')
 
 
 def get_db():
@@ -129,7 +133,7 @@ def ensure_schema():
         cur.close()
         conn.close()
     except Exception as e:
-        print("Schema check note:", e)
+        raise RuntimeError(f'Ошибка проверки/подготовки схемы PostgreSQL: {e}') from e
 
 
 def ensure_indexes():
@@ -147,16 +151,19 @@ def ensure_indexes():
                 ON appointment (id_doctor);
             CREATE INDEX IF NOT EXISTS idx_audit_record
                 ON audit_log (table_name, record_id, action_date DESC);
-            CREATE INDEX IF NOT EXISTS idx_patient_phone
-                ON patient (phone);
-            CREATE INDEX IF NOT EXISTS idx_patient_email
-                ON patient (email);
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_patient_phone
+                ON patient (phone) WHERE phone IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_patient_email
+                ON patient (email) WHERE email IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_appointment_active_slot
+                ON appointment (id_slot)
+                WHERE status NOT IN ('Отмена', 'Отменена', 'Отменён', 'Отменен');
         """)
         conn.commit()
         cur.close()
         conn.close()
     except Exception as e:
-        print("Index check note:", e)
+        raise RuntimeError(f'Ошибка создания индексов PostgreSQL: {e}') from e
 
 
 def log_and_notify(cur, action, table, rec_id, details,
@@ -203,8 +210,12 @@ def login():
         role = request.form.get('role', '')
         password = request.form.get('password', '')
         doctor_id = request.form.get('doctor_id', type=int)
-        if role not in DEMO_PASSWORDS or password != DEMO_PASSWORDS[role]:
-            flash('❌ Неверная роль или пароль.')
+        if role not in DEMO_ROLES:
+            flash('❌ Выберите корректную демонстрационную роль.')
+            return redirect(url_for('login'))
+        # Пациент входит без пароля: это учебный демонстрационный режим.
+        if role != 'patient' and password != DEMO_PASSWORDS[role]:
+            flash('❌ Неверный демонстрационный пароль.')
             return redirect(url_for('login'))
         if role == 'doctor':
             conn = get_db()
@@ -475,6 +486,15 @@ def book():
             return redirect(url_for('index'))
         cab = d_info['cabinet'] or '101'
 
+        # Если услуга явно не выбрана, подбираем услугу профиля врача до
+        # проверки длительности слота (Б6).
+        if not srv_id:
+            cur.execute("SELECT id_service FROM service WHERE specialty = %s ORDER BY id_service LIMIT 1",
+                        (d_info['specialty'],))
+            default_service = cur.fetchone()
+            if default_service:
+                srv_id = default_service['id_service']
+
         dur = 30
         if srv_id:
             cur.execute("SELECT duration_min, specialty, name FROM service WHERE id_service = %s", (srv_id,))
@@ -616,8 +636,8 @@ def book():
 
         cur.execute("""
             INSERT INTO consent (id_patient, consent_type, consent_date, consent_status)
-            VALUES (%s, 'Согласие на обработку ПДн (152-ФЗ) v1.0', NOW(), 'Действует')
-        """, (pat_id,))
+            VALUES (%s, %s, NOW(), 'Действует')
+        """, (pat_id, f'Согласие на обработку ПДн (152-ФЗ) {CONSENT_VERSION}'))
 
         cur.execute("UPDATE slot SET status = 'Занят' WHERE id_slot = %s", (slot_id,))
 
