@@ -903,6 +903,7 @@ def add_slot():
 
 
 @app.route('/admin/block_slot/<int:slot_id>', methods=['POST'])
+@app.route('/doctor/block_slot/<int:slot_id>', methods=['POST'])
 def block_slot(slot_id):
     conn = get_db()
     cur = conn.cursor()
@@ -921,6 +922,9 @@ def block_slot(slot_id):
     finally:
         cur.close()
         conn.close()
+    if request.path.startswith('/doctor/'):
+        doc_id = request.form.get('doc_id')
+        return redirect(url_for('doctor', doc_id=doc_id))
     return redirect(url_for('admin'))
 
 
@@ -1150,8 +1154,8 @@ def doctor_block_slot(slot_id):
     finally:
         cur.close()
         conn.close()
-    return redirect(url_for('doctor', doc_id=doc_id))
-
+        selected_date = request.form.get('date')
+    return redirect(url_for('doctor', doc_id=doc_id, date=selected_date))
 
 @app.route('/health')
 def health():
